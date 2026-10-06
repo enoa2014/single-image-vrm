@@ -6,16 +6,6 @@ dist/
 # 下载的原始素材（已复制进 public/assets）
 interactive_proto/
 
-# 南湖原型：可由脚本重新生成的中间产物
-nanhu_proto/frames/
-nanhu_proto/comp/
-nanhu_proto/test/
-nanhu_proto/test_comp/
-nanhu_proto/*.blend
-nanhu_proto/*.blend1
-nanhu_proto/*.jpg
-nanhu_proto/alpha_zoom.png
-nanhu_proto/vp.npy
-nanhu_proto/render.log
-nanhu_proto/Seed-san.glb
+# 南湖原型（只留在本地，不入库）
+nanhu_proto/
 __pycache__/
