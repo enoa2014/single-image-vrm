@@ -1,0 +1,18 @@
+{
+  "name": "single-image-vrm",
+  "private": true,
+  "type": "module",
+  "description": "一张背景图 + 看不见的代理几何体 + VRM 角色：可实时操作的单图场景原型",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5180",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5181"
+  },
+  "dependencies": {
+    "@pixiv/three-vrm": "^3.5.5",
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "vite": "^8.3.2"
+  }
+}
