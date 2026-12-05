@@ -8,6 +8,10 @@ Turn a single 2D background image into a real-time, walkable 3D WebGL scene with
 - **MoGe-2 Auto-Calibrated Depth Scene (default):** [https://enoa2014.github.io/single-image-vrm/](https://enoa2014.github.io/single-image-vrm/)
 - **Hand-Calibrated Proxy Geometry Scene:** [https://enoa2014.github.io/single-image-vrm/?scene=hand](https://enoa2014.github.io/single-image-vrm/?scene=hand)
 
+| Live 3D VRM Avatar in Single 2D Image | MoGe-2 Depth Mesh, Walkable Mask & Seat Ledges (`G`) |
+|---|---|
+| ![Single-Image VRM Live Demo](docs/preview-demo.jpg) | ![MoGe-2 Depth Mesh Overlay](docs/preview-depth-mesh.jpg) |
+
 Inspired by [@de_nier_ai's single-image 3D classroom demo](https://x.com/de_nier_ai/status/2107115975850274961).
 
 ## Highlights

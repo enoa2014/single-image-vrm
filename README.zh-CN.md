@@ -4,6 +4,10 @@
 
 > **在线可玩 Demo**：[https://enoa2014.github.io/single-image-vrm/](https://enoa2014.github.io/single-image-vrm/)（默认 MoGe-2 自动标定；[切换手工标定版](https://enoa2014.github.io/single-image-vrm/?scene=hand)）
 
+| 单图实时 3D VRM 互动 | 按 `G` 查看 MoGe-2 深度网格、可走区域与座位点 |
+|---|---|
+| ![单图院子 VRM 实机运行](docs/preview-demo.jpg) | ![MoGe-2 深度网格叠加](docs/preview-depth-mesh.jpg) |
+
 背景只是一张 2D 图，角色是 3D 的 VRM 模型，可以用键盘和鼠标实时操作。灵感来自
 [@de_nier_ai 的演示](https://x.com/de_nier_ai/status/2107115975850274961)：一张教室图 + 看不见的代理几何体 + 导航网格。
 
