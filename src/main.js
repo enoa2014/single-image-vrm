@@ -1,23 +1,26 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { IMG, CAM, pixelFromWorld } from './calib.js';
+import { HAND, makeCalib } from './calib.js';
 import { createProxies } from './proxies.js';
 import { createCamera, createBackground, CameraRig } from './view.js';
 import { Lighting } from './lighting.js';
 import { Character } from './character.js';
 import { retargetClip, sizeRatio } from './retarget.js';
-import { walkableImageData } from './nav.js';
+import { handNav } from './nav.js';
+import { handSeats } from './layout.js';
+import { loadScenePack, createDepthProxies } from './depthScene.js';
 
 const BASE = import.meta.env.BASE_URL;
 const ASSETS = {
-  day: `${BASE}assets/bg/yard_day.jpg`,
-  dusk: `${BASE}assets/bg/yard_dusk.jpg`,
   vrm: `${BASE}assets/vrm/pixiv_girl.vrm`,
   anim: `${BASE}assets/anim/ual_standard.glb`,
 };
 const CLIPS = ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sitting_Enter', 'Sitting_Idle_Loop', 'Sitting_Exit'];
-const START = { x: -0.6, z: -10.6 };
+
+// 场景：?scene=hand 是手工标定的院子，其他名字从 assets/scenes/<名字>/ 读自动标定的场景包
+const SCENE = new URLSearchParams(location.search).get('scene') || 'yard';
+const HAND_MODE = SCENE === 'hand';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('view');
@@ -25,6 +28,36 @@ const loadingEl = document.getElementById('loading');
 const promptEl = document.getElementById('prompt');
 const horizonEl = document.getElementById('horizon');
 const statusEl = document.getElementById('status');
+
+// 场景列表（说明面板里切换用）
+fetch(`${BASE}assets/scenes/index.json`).then((r) => (r.ok ? r.json() : [])).catch(() => []).then((list) => {
+  const el = document.getElementById('scenes');
+  const items = [...list.map((s) => [s.name, s.title]), ['hand', '院子（手工标定）']];
+  el.replaceChildren(...items.map(([name, title]) => {
+    const a = document.createElement('a');
+    a.href = `?scene=${encodeURIComponent(name)}`;
+    a.textContent = title;
+    if (name === SCENE) a.setAttribute('aria-current', 'true');
+    return a;
+  }));
+});
+
+let pack = null;
+try {
+  if (!HAND_MODE) pack = await loadScenePack(`${BASE}assets/scenes/${encodeURIComponent(SCENE)}/`);
+} catch (err) {
+  loadingEl.querySelector('div').textContent = `场景加载失败：${err.message}`;
+  throw err;
+}
+const calib = HAND_MODE ? makeCalib(HAND) : pack.calib;
+const { IMG } = calib;
+const nav = HAND_MODE ? handNav() : pack.nav;
+const seats = HAND_MODE ? handSeats : pack.seats;
+const START = HAND_MODE ? { x: -0.6, z: -10.6 } : pack.start;
+const BG = HAND_MODE
+  ? { day: `${BASE}assets/bg/yard_day.jpg`, dusk: `${BASE}assets/bg/yard_dusk.jpg` }
+  : pack.backgrounds;
+const bgDay = BG.day ?? Object.values(BG)[0], bgDusk = BG.dusk ?? null;
 
 // ---------- 渲染器 ----------
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -34,7 +67,7 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.autoClear = false;
 
 const scene = new THREE.Scene();
-const camera = createCamera();
+const camera = createCamera(calib);
 
 // 像素化：先画到低分辨率画布再用最近邻放大
 const pixelRT = new THREE.WebGLRenderTarget(IMG.w / 2, IMG.h / 2, {
@@ -70,11 +103,11 @@ resize();
 function loadImage(url) {
   return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
 }
-const progress = {};
+const progress = { day: 0, dusk: bgDusk ? 0 : 1, vrm: 0, anim: 0 };
 function setProgress(key, frac) {
   progress[key] = frac;
   const vals = Object.values(progress);
-  loadingEl.querySelector('span').textContent = `${Math.round((vals.reduce((a, b) => a + b, 0) / 4) * 100)}%`;
+  loadingEl.querySelector('span').textContent = `${Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100)}%`;
 }
 function loadGLTF(url, key, plugins = []) {
   const loader = new GLTFLoader();
@@ -83,8 +116,8 @@ function loadGLTF(url, key, plugins = []) {
 }
 
 const [imgDay, imgDusk, vrmGltf, animGltf] = await Promise.all([
-  loadImage(ASSETS.day).then((i) => (setProgress('day', 1), i)),
-  loadImage(ASSETS.dusk).then((i) => (setProgress('dusk', 1), i)),
+  loadImage(bgDay).then((i) => (setProgress('day', 1), i)),
+  bgDusk ? loadImage(bgDusk).then((i) => (setProgress('dusk', 1), i)) : null,
   loadGLTF(ASSETS.vrm, 'vrm', [(parser) => new VRMLoaderPlugin(parser)]),
   loadGLTF(ASSETS.anim, 'anim'),
 ]);
@@ -100,15 +133,16 @@ for (const name of CLIPS) clips[name] = retargetClip(animGltf.animations.find((a
 
 // ---------- 场景 ----------
 const texDay = new THREE.Texture(imgDay); texDay.needsUpdate = true;
-const texDusk = new THREE.Texture(imgDusk); texDusk.needsUpdate = true;
+const texDusk = imgDusk ? new THREE.Texture(imgDusk) : texDay; texDusk.needsUpdate = true;
 const bg = createBackground(texDay, texDusk);
-const rig = new CameraRig(camera, bg.material);
+const rig = new CameraRig(camera, bg.material, calib);
 
-const proxies = createProxies();
+// 代理几何：手工标定用手量的盒子和柱体，自动标定用深度网格
+const proxies = HAND_MODE ? createProxies() : createDepthProxies(pack);
 scene.add(proxies.group);
 // 调试：可走区域
 {
-  const w = walkableImageData();
+  const w = nav.imageData();
   const tex = new THREE.DataTexture(w.data, w.width, w.height);
   tex.needsUpdate = true;
   tex.magFilter = THREE.NearestFilter;
@@ -122,8 +156,8 @@ scene.add(proxies.group);
   proxies.debug.add(plane);
 }
 
-const lighting = new Lighting(scene, imgDay, imgDusk, proxies.shadowMat);
-const girl = new Character(vrm, clips, ratio);
+const lighting = new Lighting(scene, [imgDay, imgDusk].filter(Boolean), proxies.shadowMat, calib, pack?.classes);
+const girl = new Character(vrm, clips, ratio, { nav, seats });
 girl.setPosition(START.x, START.z);
 scene.add(girl.root);
 
@@ -135,7 +169,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   switch (e.code) {
     case 'KeyE': case 'Space': girl.interact(); e.preventDefault(); break;
-    case 'KeyT': ui.duskTarget = ui.duskTarget ? 0 : 1; break;
+    case 'KeyT': if (imgDusk) ui.duskTarget = ui.duskTarget ? 0 : 1; break;
     case 'KeyC': rig.follow = !rig.follow; break;
     case 'KeyP': ui.pixel = !ui.pixel; break;
     case 'KeyG': ui.debug = !ui.debug; proxies.debug.visible = ui.debug; horizonEl.hidden = !ui.debug; break;
@@ -160,20 +194,32 @@ const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 canvas.addEventListener('pointerdown', (e) => {
   const r = canvas.getBoundingClientRect();
-  const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  raycaster.setFromCamera(ndc, camera);
-  const hit = raycaster.intersectObjects(proxies.clickable, false)[0];
-  if (hit) { girl.goSit(hit.point.x, hit.point.z); return; }
+  const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+  raycaster.setFromCamera(new THREE.Vector2(fx * 2 - 1, -fy * 2 + 1), camera);
+  if (HAND_MODE) {
+    const hit = raycaster.intersectObjects(proxies.clickable, false)[0];
+    if (hit) { girl.goSit(hit.point.x, hit.point.z); return; }
+  } else {
+    // 点到的像素画的是物体：离能坐的边沿近就去坐，否则走到它脚下
+    const hit = proxies.pick(rig.rect.x + fx * rig.rect.w, rig.rect.y + fy * rig.rect.h);
+    if (hit?.cls === 2) {
+      const s = seats.nearest(hit.x, hit.z);
+      if (s && s.dist < 1.0 && hit.y > 0.15) girl.goSit(hit.x, hit.z);
+      else girl.goTo(hit.x, hit.z);
+      return;
+    }
+  }
   const p = raycaster.ray.intersectPlane(groundPlane, new THREE.Vector3());
   if (p) girl.goTo(p.x, p.z);
 });
 
 function updateStatus() {
   statusEl.textContent = [
-    ui.duskTarget ? '傍晚' : '白天',
+    HAND_MODE ? '手工标定' : 'MoGe-2 自动标定',
+    imgDusk ? (ui.duskTarget ? '傍晚' : '白天') : '',
     rig.follow ? '镜头跟随' : '固定镜头',
     ui.pixel ? '像素化' : '',
-    ui.debug ? '代理几何' : '',
+    ui.debug ? (HAND_MODE ? '代理几何' : '深度网格') : '',
   ].filter(Boolean).join(' · ');
 }
 updateStatus();
@@ -191,11 +237,11 @@ function frame(time) {
   bg.material.uniforms.mixVal.value = ui.dusk;
 
   girl.update(dt, keyboardDir());
-  girl.setLookAt(new THREE.Vector3(0, CAM.height, 0));
+  girl.setLookAt(new THREE.Vector3(0, calib.height, 0));
   vrm.update(dt);
 
   const chest = girl.chestWorld();
-  rig.update(dt, pixelFromWorld(chest.x, chest.y, chest.z), first);
+  rig.update(dt, calib.pixelFromWorld(chest.x, chest.y, chest.z), first);
   first = false;
   lighting.update(dt, girl.position, ui.dusk);
 
@@ -203,14 +249,14 @@ function frame(time) {
   const canSit = girl.canSit(), seated = girl.isSeated();
   if (canSit || seated) {
     head.set(girl.position.x, girl.root.position.y + 1.75 * ratio, girl.position.z);
-    const p = pixelFromWorld(head.x, head.y, head.z), s = rig.toStage(p.u, p.v);
+    const p = calib.pixelFromWorld(head.x, head.y, head.z), s = rig.toStage(p.u, p.v);
     promptEl.style.left = `${s.x * 100}%`;
     promptEl.style.top = `${s.y * 100}%`;
     promptEl.textContent = seated ? 'E 站起来' : 'E 坐下';
     promptEl.hidden = false;
   } else promptEl.hidden = true;
   if (ui.debug) {
-    const s = rig.toStage(0, CAM.cy);
+    const s = rig.toStage(0, calib.horizonV(IMG.w / 2));
     horizonEl.style.top = `${s.y * 100}%`;
   }
 
@@ -230,4 +276,4 @@ loadingEl.hidden = true;
 requestAnimationFrame(frame);
 
 // 调试用
-Object.assign(window, { THREE, scene, camera, girl, rig, lighting, vrm, ui });
+Object.assign(window, { THREE, scene, camera, girl, rig, lighting, vrm, ui, calib, nav, seats, pack, proxies });

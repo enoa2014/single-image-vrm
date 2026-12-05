@@ -1,7 +1,6 @@
 // 光照：太阳 + 环境光，白天 / 傍晚两套参数。
 // 另外读取背景图上角色脚下的亮度：踩进画里的阴影（车棚影子、树荫）时，角色身上的阳光跟着变弱。
 import * as THREE from 'three';
-import { pixelFromWorld, IMG } from './calib.js';
 
 const PRESETS = {
   day: {
@@ -17,10 +16,14 @@ const PRESETS = {
     shadow: 0.42, shadowColor: new THREE.Color('#2c1c34'),
   },
 };
-// 背景图上"晒到太阳的地面"参考区域（原图像素）
+// 手工标定的院子："晒到太阳的地面"参考区域（原图像素）
 const LIT_REF = { x0: 560, x1: 720, y0: 600, y1: 650 };
 
-function lumaSampler(img) {
+/**
+ * @param {Uint8Array|null} classes 自动标定的像素类别（1 = 地面）。有它时，参考亮度取地面像素亮度的 80% 分位，
+ *   也就是"晒到太阳的地面"大概多亮；没有就用院子的固定参考区域。
+ */
+function lumaSampler(img, IMG, classes) {
   const c = document.createElement('canvas');
   c.width = IMG.w; c.height = IMG.h;
   const g = c.getContext('2d', { willReadFrequently: true });
@@ -36,12 +39,24 @@ function lumaSampler(img) {
     for (let y = y0; y <= y1; y += step) for (let x = x0; x <= x1; x += step) { s += at(x, y); n++; }
     return s / n;
   };
-  return { avg, ref: avg(LIT_REF.x0, LIT_REF.x1, LIT_REF.y0, LIT_REF.y1, 4) };
+  let ref;
+  if (classes) {
+    const ls = [];
+    for (let y = 0; y < IMG.h; y += 4) for (let x = 0; x < IMG.w; x += 4) if (classes[y * IMG.w + x] === 1) ls.push(at(x, y));
+    ls.sort((a, b) => a - b);
+    ref = ls.length ? ls[Math.floor(ls.length * 0.8)] : 128;
+  } else ref = avg(LIT_REF.x0, LIT_REF.x1, LIT_REF.y0, LIT_REF.y1, 4);
+  return { avg, ref };
 }
 
 export class Lighting {
-  constructor(scene, imgDay, imgDusk, shadowMat) {
-    this.samplers = [lumaSampler(imgDay), lumaSampler(imgDusk)];
+  /**
+   * @param {HTMLImageElement[]} imgs [白天, 傍晚]（只有一张就两边用同一张）
+   * @param {ReturnType<import('./calib.js').makeCalib>} calib
+   */
+  constructor(scene, imgs, shadowMat, calib, classes = null) {
+    this.calib = calib;
+    this.samplers = [imgs[0], imgs[1] ?? imgs[0]].map((img) => lumaSampler(img, calib.IMG, classes));
     this.shadowMat = shadowMat;
     this.mix = 0;
     this.shade = 1;
@@ -66,7 +81,7 @@ export class Lighting {
     const dir = a.sunDir.clone().lerp(b.sunDir, mix).normalize();
 
     // 脚下的画面亮度 → 是否站在画里的阴影中
-    const p = pixelFromWorld(footPos.x, 0.02, footPos.z);
+    const p = this.calib.pixelFromWorld(footPos.x, 0.02, footPos.z);
     const r = 6;
     const l = this.samplers.map((s) => s.avg(p.u - r, p.u + r, p.v - r / 2, p.v + r / 2) / s.ref);
     const ratio = l[0] * (1 - mix) + l[1] * mix;

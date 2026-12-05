@@ -1,71 +1,100 @@
-# 单图院子 · VRM 原型
+**English** | [简体中文](README.zh-CN.md)
 
-背景只是一张 2D 图，角色是 3D 的 VRM 模型，可以用键盘和鼠标实时操作。灵感来自
-[@de_nier_ai 的演示](https://x.com/de_nier_ai/status/2107115975850274961)：一张教室图 + 看不见的代理几何体 + 导航网格。
+# Single-Image VRM
 
-## 运行
+Turn a single 2D background image into a real-time, walkable 3D WebGL scene with a controllable **VRM** avatar — using Three.js, invisible proxy geometry / **MoGe-2** monocular depth meshes, A* grid pathfinding, and dynamic shadow/occlusion alignment.
+
+**Live Interactive Demo:**
+- **MoGe-2 Auto-Calibrated Depth Scene (default):** [https://enoa2014.github.io/single-image-vrm/](https://enoa2014.github.io/single-image-vrm/)
+- **Hand-Calibrated Proxy Geometry Scene:** [https://enoa2014.github.io/single-image-vrm/?scene=hand](https://enoa2014.github.io/single-image-vrm/?scene=hand)
+
+Inspired by [@de_nier_ai's single-image 3D classroom demo](https://x.com/de_nier_ai/status/2107115975850274961).
+
+## Highlights
+
+- **Zero-Parallax 2D/3D Alignment (`src/calib.js`, `src/view.js`):** Solves camera intrinsics (principal-point shift + focal length) so vertical lines stay vertical, and implements camera follow/zoom via `camera.setViewOffset` cropped synchronously with the 2D backdrop.
+- **Automated Single-Image → 3D Scene Pipeline (`tools/moge_scene.py`, `src/depthScene.js`):** Uses Microsoft [MoGe-2](https://github.com/microsoft/MoGe) (`Ruicheng/moge-2-vitl-normal`) to estimate metric 3D point clouds from a single image, fits the ground plane with RANSAC, extracts walkable navgrids & sittable ledges (0.3–0.7 m), and exports a compact binary `geometry.bin` (float16 depth + uint8 semantic class) rendered in WebGL as a depth-discontinuity-split occlusion & shadow mesh.
+- **A* Pathfinding & Sittable Interactions (`src/nav.js`, `src/character.js`):** 0.1 m occupancy grid with character-radius inflation, A* routing with line-of-sight smoothing, wall-sliding keyboard controls, and automatic bench approach/sit alignment.
+- **Zero-Foot-Slide VRM Retargeting (`src/retarget.js`):** Retargets Quaternius Rigify clips onto `@pixiv/three-vrm` humanoid bones with hip-height stride scaling so walk/run blends stay grounded.
+- **Image-Aware Lighting (`src/lighting.js`):** Day/dusk directional presets plus real-time ground-pixel luminance sampling so the 3D avatar naturally dims when stepping into painted shadows.
+
+## Controls
+
+| Input | Action |
+|---|---|
+| `WASD` / Arrow keys | Walk (hold `Shift` to run) |
+| Click ground | A* pathfind and walk to point |
+| Click planter / tree base | Walk over and sit down |
+| `E` / `Space` | Sit down / stand up near a ledge |
+| `T` | Toggle Day / Dusk lighting & backdrop |
+| `C` | Toggle Follow Camera / Fixed Camera |
+| `P` | Toggle half-res pixelation pass |
+| `G` | Show debug proxy / depth mesh, walkable mask, seat markers, and horizon |
+| `H` | Toggle HUD |
+
+## Auto-Calibration Benchmark (MoGe-2 vs. Manual)
+
+Evaluated via `tools/moge_probe.py` on the courtyard scene (`yard_day.jpg`, 1376×768, `--cam-height 1.5`):
+
+| Metric | Manual Calibration | MoGe-2 Auto (`tools/moge_scene.py`) | Delta |
+|---|---|---|---|
+| Focal length | `1800 px` | `1761 px` | `~2%` |
+| Horizon Y | `448 px` | `458 px` | `+10 px` |
+| Object scale (post cam-height norm) | Reference | Within `±10%` | `≤10%` |
+| Walkable grid overlap (IoU) | Reference | `0.75` | — |
+
+## Quick Start
 
 ```bash
 npm install
 npm run dev        # http://127.0.0.1:5180
-npm run build      # 输出到 dist/
+npm run build      # outputs static bundle to dist/
 ```
 
-## 操作
+Switch modes via query string or the top-left HUD:
+- `/?scene=yard` — MoGe-2 auto-calibrated depth-mesh scene pack (`public/assets/scenes/yard/`)
+- `/?scene=hand` — Hand-measured proxy geometry scene (`src/layout.js`, `src/proxies.js`)
 
-| 按键 | 作用 |
-|---|---|
-| `WASD` / 方向键 | 走（按住 `Shift` 跑） |
-| 鼠标点地面 | 寻路走过去 |
-| 鼠标点树池 / 树干 | 走过去坐下 |
-| `E` / 空格 | 在树池边坐下、站起来 |
-| `T` | 白天 / 傍晚 |
-| `C` | 镜头跟随 / 固定镜头 |
-| `P` | 像素化（角色和背景按半分辨率渲染再放大） |
-| `G` | 显示代理几何、可走区域、地平线 |
-| `H` | 隐藏说明 |
+### Generate a Scene Pack from Your Own Image (Optional)
 
-## 原理
+```bash
+# Pinned to the MoGe-2 commit (runs on macOS MPS / CUDA / CPU)
+uv tool install --python 3.12 "moge @ git+https://github.com/microsoft/MoGe.git@07444410f1e3"
 
-### 相机反推（`src/calib.js`）
-- 像素画的竖线都是竖直的，所以相机**不俯仰**，地平线不在画面正中是靠"镜头平移"（主点下移）做到的。
-- 用已知大小的东西联立：近处门柱按 2.5 m、远处楼门 2.1 m、自行车 1 m，解出**相机高 1.5 m、地平线 y = 448**。
-  验算：二楼阳台底面在视线上方（画里看得到底面），一楼窗台在视线下方。
-- 焦距 1800 像素（水平视角约 42°）：让树池画出来接近正圆，院子纵深约 24 m。
-- 结果：门柱高 2.56 m、树池高 0.46 m（正好是能坐的高度），都合理。
+# Build a web-ready scene pack (scene.json + geometry.bin + walk.png + backdrops)
+PYTORCH_ENABLE_MPS_FALLBACK=1 ~/.local/share/uv/tools/moge/bin/python tools/moge_scene.py \
+    yard public/assets/bg/yard_day.jpg --extra dusk=public/assets/bg/yard_dusk.jpg \
+    --cam-height 1.5 --title "Courtyard (Auto)"
+```
 
-### 镜头只转不移（`src/view.js`）
-相机位置永远不动，"跟随"只是在原图上**裁切 + 放大**（等价于转动和推拉镜头）。
-三维部分用 `camera.setViewOffset` 渲染同一块画幅，背景显示同一块区域，两者严格对齐，没有视差问题。
-代价是不能平移，拉近时用的是原图局部，所以放大倍数受原图分辨率限制（现在最多 1.45 倍）。
+## Project Structure
 
-### 代理几何（`src/layout.js`、`src/proxies.js`）
-- 树池（椭圆柱）、树干（圆台）、两根门柱、铁门、车棚、三轮车、晾衣架，全部按图上像素位置换算成米。
-- 每个代理体有三份：只写深度的**遮挡体**（角色走到后面会被挡住）、`ShadowMaterial` **影子接收面**、`G` 键显示的**线框**。
+```text
+src/
+  main.js          App entry, scene loader, render loop
+  calib.js         Camera intrinsics & principal-point offset projection
+  view.js          2D backdrop & setViewOffset zero-parallax camera rig
+  depthScene.js    MoGe-2 scene pack loader & depth-mesh occlusion/shadow builder
+  layout.js        Hand-calibrated proxy dimensions & seat geometry
+  proxies.js       Depth-only occluders, ShadowMaterial receivers, debug wireframes
+  nav.js           0.1 m occupancy grid, A* pathfinding, path smoothing
+  character.js     VRM loader, locomotion state machine, sit alignment
+  retarget.js      Quaternius Rigify → VRM normalized bone retargeting
+  lighting.js      Day/dusk rigs + backdrop pixel-luminance shadow sampling
+tools/
+  moge_scene.py    Single-image MoGe-2 → web scene pack compiler
+  moge_probe.py    Quantitative benchmark against manual calibration
+public/assets/
+  scenes/yard/     Pre-compiled MoGe-2 scene pack (scene.json, geometry.bin, walk.png)
+  vrm/             VRM 1.0 sample avatar
+  anim/            Quaternius Universal Animation Library (CC0)
+```
 
-### 导航（`src/nav.js`）
-地面按 0.1 m 划格子，标出能走的格子（画面边缘、障碍按角色半径膨胀），A* 寻路后拉直路径。键盘移动也用同一张格子图做碰撞，碰到障碍会贴边滑过去。
+## Assets & Licenses
 
-### 动作（`src/retarget.js`、`src/character.js`）
-- 动作来自 Quaternius 通用动作库（Rigify 骨骼，T-pose 绑定，面朝 +Z）。加载时把每根骨骼"相对 T-pose 的旋转差"转到 VRM 的标准化骨骼上，和 three-vrm 官方 Mixamo 示例同一个做法。
-- 走、跑按速度混合；步速从动作数据里量出来（走路着地脚后移速度 1.04 m/s），按角色和动作库人体的髋高比例缩放，脚不打滑。
-- 坐下：在动作数据里量出坐好后髋往后挪 0.33 m、往下 0.34 m，据此算出站位，让髋落在树池边沿往里 12 cm。
-
-### 光照（`src/lighting.js`）
-- 白天：太阳从左后上方照来；傍晚：夕阳从左边低低地照过来，颜色偏橙。
-- 读取背景图上角色脚下的亮度：踩进画里的阴影（车棚影子、傍晚的树荫）时，角色身上的阳光跟着变弱。
-
-## 素材与许可
-
-| 素材 | 来源 | 许可 |
+| Component | Source | License |
 |---|---|---|
-| 角色 `pixiv_girl.vrm` | [VRM 官方示例 VRM1_Constraint_Twist_Sample](https://github.com/vrm-c/vrm-specification/tree/master/samples/VRM1_Constraint_Twist_Sample)，© 2022 pixiv Inc. | [VRM Public License 1.0](https://vrm.dev/licenses/1.0/)：任何人可用、可商用、可改、可再分发，不需署名 |
-| 动作 `ual_standard.glb` | [Quaternius · Universal Animation Library（标准版）](https://quaternius.com/packs/universalanimationlibrary.html) | CC0 |
-| 背景 `yard_day.jpg` / `yard_dusk.jpg` | 《邕城社区行》像素版项目的空院子原图（`art/raw/05_fix/yard_deep_empty.jpg`、`art/raw/06_ch23/yard_dusk_empty.jpg`） | 项目自有素材，**仅限内部原型使用，公开前需确认** |
-
-pixiv 官方的免费动作包（[VRMアニメーション7種セット](https://booth.pm/ja/items/5512385)）只有展示动作，没有走、跑、坐；而且条款禁止"以可提取的形式再分发"，网页直接加载 `.vrma` 文件需要先向 pixiv 确认。
-
-## 已知限制
-- 代理几何是手量的，边缘不完全贴合画面（尤其树干的板根、垂下来的气根）。
-- 可走范围有限：角色不能走进车棚下面、楼前和铁门外。
-- 原图只有 1376×768，镜头拉近会糊；像素化模式能遮一些。
+| Source code | Original implementation in this repository | [MIT License](LICENSE) |
+| Avatar (`pixiv_girl.vrm`) | [VRM1_Constraint_Twist_Sample](https://github.com/vrm-c/vrm-specification/tree/master/samples/VRM1_Constraint_Twist_Sample) (© 2022 pixiv Inc.) | [VRM Public License 1.0](https://vrm.dev/licenses/1.0/) |
+| Animations (`ual_standard.glb`) | [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) | CC0 1.0 |
+| Backdrops (`yard_day.jpg`, `yard_dusk.jpg`) | Author's original pixel-art courtyard scene | Included for this prototype |

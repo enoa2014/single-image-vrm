@@ -9,3 +9,6 @@ interactive_proto/
 # 南湖原型（只留在本地，不入库）
 nanhu_proto/
 __pycache__/
+
+# MoGe-2 实验输出（tools/moge_probe.py 可重新生成）
+experiments/

@@ -1,7 +1,5 @@
 // 角色：VRM + 动作状态机（待机 / 走 / 跑 / 坐下）+ 键盘和点击寻路移动。
 import * as THREE from 'three';
-import { isWalkable, findPath } from './nav.js';
-import { PLANTER, nearestOnEllipse } from './layout.js';
 
 // 动作库人体（髋高 0.917 m）上量出来的数据，用时按 ratio 缩放
 const SRC = {
@@ -11,13 +9,18 @@ const SRC = {
   sitHipsBack: 0.331,   // 坐好后髋在脚后面多远
   hipToSeat: 0.1,       // 髋关节到椅面的距离
 };
-const SIT_RANGE = 1.3;  // 离树池边沿多近时可以按 E 坐下
+const SIT_RANGE = 1.3;  // 离能坐的边沿多近时可以按 E 坐下
 
 const _v = new THREE.Vector3();
 
 export class Character {
-  constructor(vrm, clips, ratio) {
+  /**
+   * @param {{nav: import('./nav.js').NavGrid, seats: {nearest(x:number, z:number): {x:number,z:number,nx:number,nz:number,dist:number,h:number}|null}}} world
+   */
+  constructor(vrm, clips, ratio, world) {
     this.vrm = vrm;
+    this.nav = world.nav;
+    this.seats = world.seats;
     this.ratio = ratio;
     this.root = new THREE.Group();
     this.root.add(vrm.scene);
@@ -57,14 +60,15 @@ export class Character {
     if (this.isSeated()) { this.standUp(); return; }
     if (this.state !== 'move') return;
     this.pendingSit = false;
-    this.path = findPath(this.position, { x, z });
+    this.path = this.nav.findPath(this.position, { x, z });
   }
 
-  /** 点击树池：走过去坐下。 */
+  /** 点击能坐的地方（树池）：走过去坐下。 */
   goSit(x, z) {
     if (this.state !== 'move') return;
     this.seat = this.computeSeat(x, z);
-    this.path = findPath(this.position, this.seat.approach);
+    if (!this.seat) return;
+    this.path = this.nav.findPath(this.position, this.seat.approach);
     this.pendingSit = !!this.path;
   }
 
@@ -76,18 +80,20 @@ export class Character {
 
   canSit() {
     if (this.state !== 'move') return false;
-    return nearestOnEllipse(PLANTER, this.position.x, this.position.z).dist < SIT_RANGE;
+    return (this.seats.nearest(this.position.x, this.position.z)?.dist ?? Infinity) < SIT_RANGE;
   }
   isSeated() { return this.state === 'sit'; }
 
   computeSeat(x, z) {
-    const e = nearestOnEllipse(PLANTER, x, z);
+    const e = this.seats.nearest(x, z);
+    if (!e) return null;
     const back = SRC.sitHipsBack * this.ratio - 0.12;  // 让髋落在边沿往里 12 cm
     const spot = { x: e.x + e.nx * back, z: e.z + e.nz * back };
     return {
       spot,
       approach: { x: spot.x + e.nx * 0.35, z: spot.z + e.nz * 0.35 },
       heading: Math.atan2(e.nx, e.nz),
+      h: e.h,
     };
   }
 
@@ -155,9 +161,9 @@ export class Character {
       if (this.turnTowards(this.seat.heading, dt, 6)) this.beginSit();
     }
 
-    // 坐下 / 起身时，按动作进度把角色抬到树池的高度
+    // 坐下 / 起身时，按动作进度把角色抬到椅面的高度
     const animSeatY = (SRC.sitHipsY - SRC.hipToSeat) * this.ratio;
-    const seatOffset = PLANTER.h - animSeatY;
+    const seatOffset = (this.seat?.h ?? animSeatY) - animSeatY;
     if (this.state === 'sitEnter') this.sitY = seatOffset * smooth(this.a.sitEnter.time / this.a.sitEnter.getClip().duration);
     else if (this.state === 'sit') this.sitY = seatOffset;
     else if (this.state === 'sitExit') this.sitY = seatOffset * (1 - smooth(this.a.sitExit.time / this.a.sitExit.getClip().duration));
@@ -185,9 +191,16 @@ export class Character {
     if (this.speed > 0.001 && this.moveDir) {
       const step = this.speed * dt;
       const nx = this.position.x + this.moveDir.x * step, nz = this.position.z + this.moveDir.z * step;
-      if (!collide || isWalkable(nx, nz)) this.position.set(nx, this.position.y, nz);
-      else if (isWalkable(nx, this.position.z)) this.position.x = nx;      // 贴着障碍滑过去
-      else if (isWalkable(this.position.x, nz)) this.position.z = nz;
+      const nav = this.nav, px = this.position.x, pz = this.position.z;
+      const t = collide && !nav.isWalkable(px, pz) && nav.nearestWalkable(px, pz);
+      if (t) {
+        // 人在可走区域外面（刚从座位上起身）：不管往哪走，先沿最短的方向挪回可走区域
+        const k = Math.min(1, step / Math.hypot(t.x - px, t.z - pz));
+        this.position.x += (t.x - px) * k;
+        this.position.z += (t.z - pz) * k;
+      } else if (!collide || nav.isWalkable(nx, nz)) this.position.set(nx, this.position.y, nz);
+      else if (nav.isWalkable(nx, this.position.z)) this.position.x = nx;      // 贴着障碍滑过去
+      else if (nav.isWalkable(this.position.x, nz)) this.position.z = nz;
       else this.speed = 0;
     }
     this.updateLocomotionWeights();

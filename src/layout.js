@@ -55,3 +55,8 @@ export function insideEllipse(e, x, z, grow = 0) {
   const dx = (x - e.cx) / (e.rx + grow), dz = (z - e.cz) / (e.rz + grow);
   return dx * dx + dz * dz <= 1;
 }
+
+/** 能坐的地方：树池边沿。和自动标定的边沿点列表用同一个接口。 */
+export const handSeats = {
+  nearest(x, z) { return { ...nearestOnEllipse(PLANTER, x, z), h: PLANTER.h }; },
+};

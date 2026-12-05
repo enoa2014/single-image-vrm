@@ -2,11 +2,14 @@
 // 关键：相机位置永远不动，只做"裁切 + 放大"（等于在原图上平移、推拉镜头）。
 // 三维部分用 setViewOffset 渲染同一块画幅，背景图显示同一块区域，两者严格对齐。
 import * as THREE from 'three';
-import { IMG, CAM, FULL, IMG_IN_FULL, VFOV_DEG } from './calib.js';
 
-export function createCamera() {
-  const camera = new THREE.PerspectiveCamera(VFOV_DEG, FULL.w / FULL.h, 0.1, 200);
-  camera.position.set(0, CAM.height, 0);   // 位置永远不动，也不旋转
+/** @param {ReturnType<import('./calib.js').makeCalib>} calib */
+export function createCamera(calib) {
+  const camera = new THREE.PerspectiveCamera(calib.VFOV_DEG, calib.FULL.w / calib.FULL.h, 0.1, 200);
+  camera.position.set(0, calib.height, 0);   // 位置和朝向永远不动
+  const b = calib.cameraBasis();
+  camera.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(...b.x), new THREE.Vector3(...b.y), new THREE.Vector3(...b.z)));
   return camera;
 }
 
@@ -43,12 +46,14 @@ export function createBackground(texDay, texDusk) {
 
 /** 镜头：跟随角色在原图范围内平移、推拉。 */
 export class CameraRig {
-  constructor(camera, bgMaterial) {
+  constructor(camera, bgMaterial, calib) {
     this.camera = camera;
     this.bg = bgMaterial;
+    this.calib = calib;
     this.follow = true;
     this.followZoom = 1.45;
     this.zoom = 1;
+    const { IMG } = calib;
     this.cx = IMG.w / 2;
     this.cy = IMG.h / 2;
     this.rect = { x: 0, y: 0, w: IMG.w, h: IMG.h };
@@ -57,6 +62,7 @@ export class CameraRig {
 
   /** @param {{u:number,v:number}|null} target 角色在原图上的像素位置 */
   update(dt, target, snap = false) {
+    const { IMG, FULL, IMG_IN_FULL } = this.calib;
     const k = snap || this.inspect ? 1 : 1 - Math.exp(-dt * 2.2);
     if (this.inspect) { target = this.inspect; }
     this.zoom += ((this.inspect?.zoom ?? (this.follow ? this.followZoom : 1)) - this.zoom) * k;

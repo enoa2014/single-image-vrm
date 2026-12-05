@@ -24,6 +24,10 @@ body { display: flex; align-items: center; justify-content: center; }
   border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 3px;
 }
 #status { margin-top: 6px; color: #ffd27a; }
+#scenes { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+#scenes a { pointer-events: auto; color: #cfc6ff; text-decoration: none; }
+#scenes a:hover { text-decoration: underline; }
+#scenes a[aria-current="true"] { color: #f4eee4; font-weight: 600; }
 
 #prompt {
   position: absolute; transform: translate(-50%, -130%);
